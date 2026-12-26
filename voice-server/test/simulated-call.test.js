@@ -31,7 +31,10 @@ test("simulated TeXML call exchanges prompt and speech text with local AI", asyn
       assert.equal(url, "http://ollama.test/v1/chat/completions");
       const body = JSON.parse(options.body);
       assert.equal(body.model, "qwen3:4b");
-      assert.equal(body.messages.at(-1).content, "I need a website quote. Email me at caller@example.com.");
+      // Caller words are marked as untrusted, the called business's rules are used, and thinking is off.
+      assert.equal(body.messages.at(-1).content, "<caller_message>I need a website quote. Email me at caller@example.com.</caller_message>");
+      assert.match(body.messages[0].content, /BUSINESS PROFILE \(trusted/);
+      assert.equal(body.reasoning_effort, "none");
       return {
         ok: true,
         json: async () => ({ choices: [{ message: { content: "I can help with a website. Our starter site is $499. What business is this for?" } }] })

@@ -3,9 +3,9 @@ import { WebSocketServer } from "ws";
 import { createServer } from "node:http";
 import { timingSafeEqual } from "node:crypto";
 import { pathToFileURL } from "node:url";
-import { buildTeXML, buildSystemPrompt, classifyIntent, extractLead } from "./receptionist.js";
+import { buildTeXML, classifyIntent, extractLead } from "./receptionist.js";
 import { openStore } from "./store.js";
-import { createBrain } from "./brain.js";
+import { createBrain, buildMessages, buildSystem, checkReply } from "./brain.js";
 import { loadTenants, tenantForNumber, greetingFor } from "./tenants.js";
 import {
   handleInboundSms, createTextbackDraft, approveDraft, discardDraft, telnyxSender, parseTelnyxMessage,
@@ -22,7 +22,7 @@ const defaults = {
   telnyxPublicKey: process.env.TELNYX_PUBLIC_KEY,
   // "claude" (default when ANTHROPIC_API_KEY is set) or "ollama" (local model, no key)
   aiBackend: process.env.AI_BACKEND || (process.env.ANTHROPIC_API_KEY ? "claude" : "ollama"),
-  ollamaUrl: (process.env.OLLAMA_OPENAI_URL || "http://127.0.0.1:11435/v1").replace(/\/$/, ""),
+  ollamaUrl: (process.env.OLLAMA_OPENAI_URL || "http://127.0.0.1:11434/v1").replace(/\/$/, ""),
   model: process.env.OLLAMA_MODEL || "qwen3:4b",
   voice: process.env.TELNYX_VOICE || "Telnyx.Ultra.Callie",
   language: process.env.TELNYX_LANGUAGE || "en",
@@ -178,20 +178,21 @@ export function createVoiceService(options = {}) {
     try {
       // The current caller turn is persisted before this function is called.
       const messages = [
-        { role: "system", content: buildSystemPrompt() },
-        ...store.history(session.sessionId, 12)
+        // Same rules, business profile and caller-text wrapping as the Claude path.
+        { role: "system", content: buildSystem(session.tenant, "voice").map((part) => part.text).join("\n\n") },
+        ...buildMessages(store.history(session.sessionId, 12))
       ];
       const response = await fetchImpl(config.ollamaUrl + "/chat/completions", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ model: config.model, messages, temperature: 0.3, max_tokens: 180, stream: false }),
+        body: JSON.stringify({ model: config.model, messages, temperature: 0.3, max_tokens: 180, stream: false, reasoning_effort: "none" }),
         signal: controller.signal
       });
       if (!response.ok) throw new Error("Ollama HTTP " + response.status);
       const payload = await response.json();
       const reply = payload.choices?.[0]?.message?.content?.trim();
       if (!reply) throw new Error("Ollama returned an empty response");
-      return reply.replace(/<think>[\s\S]*?<\/think>/g, "").trim() || "I can take a message and arrange a callback. What is the best number to reach you?";
+      return checkReply(reply.replace(/<think>[\s\S]*?<\/think>/g, "").trim());
     } finally {
       clearTimeout(timer);
       if (session.controller === controller) session.controller = null;
