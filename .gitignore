@@ -1,3 +1,11 @@
 clients/
 *.env
 *.key
+# Local / build
+node_modules/
+__pycache__/
+*.pyc
+*.jks
+*.keystore
+key.properties
+local.properties
